@@ -3,4 +3,4 @@
 # azure-monitor-opentelemetry
 
 azure-functions
-pyodbc>=5.3,<6
+mssql-python>=1.19,<2

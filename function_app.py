@@ -5,7 +5,7 @@ from contextlib import closing
 from uuid import UUID, uuid4
 
 import azure.functions as func
-import pyodbc
+import mssql_python
 
 
 app = func.FunctionApp()
@@ -36,14 +36,44 @@ def _get_connection_string():
     if not connection_string:
         raise RuntimeError("SqlConnectionString is not configured")
 
-    # The SQL binding accepts the setting as-is; pyodbc also needs a driver.
-    if "driver=" not in connection_string.lower():
-        connection_string = f"DRIVER={{ODBC Driver 18 for SQL Server}};{connection_string}"
-    return connection_string
+    # Translate the existing Azure SQL binding string to mssql-python keywords.
+    aliases = {
+        "initial catalog": "Database",
+        "user id": "UID",
+        "password": "PWD",
+    }
+    unsupported = {
+        "persist security info",
+        "multipleactiveresultsets",
+        "connection timeout",
+    }
+    parts = []
+    for setting in connection_string.split(";"):
+        if not setting.strip():
+            continue
+
+        key, separator, value = setting.partition("=")
+        if not separator:
+            raise RuntimeError("SqlConnectionString contains an invalid setting")
+
+        normalized_key = " ".join(key.strip().lower().split())
+        if normalized_key in unsupported or normalized_key == "driver":
+            continue
+
+        if normalized_key == "server" and value.strip().lower().startswith("tcp:"):
+            value = value.strip()[4:]
+        if normalized_key in {"encrypt", "trustservercertificate"}:
+            value = {"true": "yes", "false": "no"}.get(
+                value.strip().lower(), value.strip()
+            )
+        key = aliases.get(normalized_key, key.strip())
+        parts.append(f"{key}={value.strip()}")
+
+    return ";".join(parts)
 
 
 def _open_connection():
-    return pyodbc.connect(_get_connection_string())
+    return mssql_python.connect(_get_connection_string(), timeout=30)
 
 
 def _read_json_object(req):
